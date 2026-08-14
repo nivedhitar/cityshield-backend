@@ -7,8 +7,36 @@ import random
 app = Flask(__name__)
 CORS(app)
 
+from resources import RESCUE_TEAMS, SHELTERS, HOSPITALS
+import math
+
+def distance_km(lat1, lng1, lat2, lng2):
+    R = 6371
+    dlat = math.radians(lat2 - lat1)
+    dlng = math.radians(lng2 - lng1)
+    a = math.sin(dlat/2)**2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlng/2)**2
+    return R * 2 * math.asin(math.sqrt(a))
+
+def nearest(lat, lng, resource_list):
+    best = min(resource_list, key=lambda r: distance_km(lat, lng, r["lat"], r["lng"]))
+    dist = round(distance_km(lat, lng, best["lat"], best["lng"]), 1)
+    return {**best, "distance_km": dist}
+
 OWM_KEY = os.environ.get("OWM_API_KEY")
 
+from zones import ZONES
+
+@app.route("/api/nearest/<zone_id>")
+def nearest_resources(zone_id):
+    zone = next((z for z in ZONES if z["id"] == zone_id), None)
+    if not zone:
+        return jsonify({"error": "zone not found"}), 404
+    return jsonify({
+        "zone": zone["name"],
+        "rescue_team": nearest(zone["lat"], zone["lng"], RESCUE_TEAMS),
+        "shelter": nearest(zone["lat"], zone["lng"], SHELTERS),
+        "hospital": nearest(zone["lat"], zone["lng"], HOSPITALS),
+    })
 
 @app.route("/")
 def home():
@@ -27,6 +55,32 @@ def earthquakes():
     url = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson"
     r = requests.get(url)
     return jsonify(r.json())
+
+@app.route("/api/simulate", methods=["POST"])
+def simulate():
+    from flask import request
+    data = request.get_json()
+    hazard = data.get("hazard")
+    severity = float(data.get("severity", 80))
+    zone_id = data.get("zone_id")
+
+    zone = next((z for z in ZONES if z["id"] == zone_id), None)
+    if not zone:
+        return jsonify({"error": "zone not found"}), 404
+
+    label = risk_label(severity)
+    resources = {
+        "rescue_team": nearest(zone["lat"], zone["lng"], RESCUE_TEAMS),
+        "shelter": nearest(zone["lat"], zone["lng"], SHELTERS),
+        "hospital": nearest(zone["lat"], zone["lng"], HOSPITALS),
+    }
+    return jsonify({
+        "zone": zone["name"],
+        "hazard": hazard,
+        "overall_risk": severity,
+        "label": label,
+        "response": resources
+    })
 
 @app.route("/api/risk")
 def risk():
