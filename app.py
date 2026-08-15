@@ -2,6 +2,7 @@ from flask import Flask, jsonify
 from flask_cors import CORS
 import requests, os
 from zones import ZONES
+sos_reports = []  # simple in-memory store — resets when server restarts, fine for a hackathon demo
 from risk_engine import flood_risk, earthquake_risk, cyclone_risk, overall_risk, risk_label
 import random
 app = Flask(__name__)
@@ -105,5 +106,25 @@ def risk():
             "label": risk_label(o_risk)
         })
     return jsonify(results)
+from datetime import datetime
+
+@app.route("/api/sos", methods=["POST"])
+def submit_sos():
+    from flask import request
+    data = request.get_json()
+    report = {
+        "id": len(sos_reports) + 1,
+        "lat": data.get("lat"),
+        "lng": data.get("lng"),
+        "severity": data.get("severity"),
+        "note": data.get("note", ""),
+        "timestamp": datetime.utcnow().isoformat()
+    }
+    sos_reports.append(report)
+    return jsonify(report), 201
+
+@app.route("/api/sos", methods=["GET"])
+def get_sos():
+    return jsonify(sos_reports)
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=8080)
